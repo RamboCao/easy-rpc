@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Easy RPC 熔断器演示</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        h1, h2 {
+            color: #333;
+            border-bottom: 2px solid #007bff;
+            padding-bottom: 10px;
+        }
+        .button-group {
+            margin: 15px 0;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 10px;
+            margin-bottom: 10px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            background: #6c757d;
+            cursor: not-allowed;
+        }
+        .success {
+            background: #28a745;
+        }
+        .success:hover {
+            background: #1e7e34;
+        }
+        .warning {
+            background: #ffc107;
+            color: #212529;
+        }
+        .warning:hover {
+            background: #d39e00;
+        }
+        .danger {
+            background: #dc3545;
+        }
+        .danger:hover {
+            background: #bd2130;
+        }
+        input {
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin-right: 10px;
+        }
+        .response {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 4px;
+            padding: 15px;
+            margin: 10px 0;
+            white-space: pre-wrap;
+            font-family: monospace;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .success-response {
+            border-color: #28a745;
+            background-color: #d4edda;
+        }
+        .error-response {
+            border-color: #dc3545;
+            background-color: #f8d7da;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-card {
+            background: #e9ecef;
+            padding: 15px;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #007bff;
+        }
+        .stat-label {
+            color: #6c757d;
+            margin-top: 5px;
+        }
+        .log {
+            background: #212529;
+            color: #f8f9fa;
+            padding: 15px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 400px;
+            overflow-y: auto;
+            margin-top: 20px;
+        }
+        .log-entry {
+            margin: 2px 0;
+            padding: 2px 0;
+        }
+        .log-success {
+            color: #28a745;
+        }
+        .log-error {
+            color: #dc3545;
+        }
+        .log-warning {
+            color: #ffc107;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Easy RPC 熔断器演示</h1>
+        <p>这个页面演示了 Easy RPC 框架的熔断器功能。您可以通过下面的按钮测试不同的场景。</p>
+    </div>
+
+    <div class="container">
+        <h2>单次调用测试</h2>
+        <div class="button-group">
+            <input type="text" id="nameInput" value="World" placeholder="输入名称">
+            <button onclick="makeCall()">发起 RPC 调用</button>
+            <button class="warning" onclick="getStats()">查看统计</button>
+            <button class="danger" onclick="resetCounter()">重置计数器</button>
+        </div>
+        <div id="singleCallResponse" class="response" style="display: none;"></div>
+    </div>
+
+    <div class="container">
+        <h2>批量调用测试</h2>
+        <div class="button-group">
+            <input type="number" id="batchCount" value="10" min="1" max="100" placeholder="调用次数">
+            <input type="number" id="batchInterval" value="100" min="0" max="5000" placeholder="间隔(ms)">
+            <button onclick="batchCall()">批量调用测试</button>
+        </div>
+        <div id="batchCallResponse" class="response" style="display: none;"></div>
+    </div>
+
+    <div class="container">
+        <h2>熔断器管理</h2>
+        <div class="button-group">
+            <button class="success" onclick="getCircuitBreakerStatus()">查看熔断器状态</button>
+            <button class="warning" onclick="resetCircuitBreaker()">重置熔断器</button>
+            <button class="danger" onclick="openCircuitBreaker()">手动开启熔断器</button>
+            <button onclick="closeCircuitBreaker()">手动关闭熔断器</button>
+        </div>
+        <div id="circuitBreakerResponse" class="response" style="display: none;"></div>
+    </div>
+
+    <div class="container">
+        <h2>实时统计</h2>
+        <div class="stats" id="statsContainer">
+            <div class="stat-card">
+                <div class="stat-value" id="totalCalls">0</div>
+                <div class="stat-label">总调用次数</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="successRate">0%</div>
+                <div class="stat-label">成功率</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="circuitState">UNKNOWN</div>
+                <div class="stat-label">熔断器状态</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="lastUpdate">-</div>
+                <div class="stat-label">最后更新</div>
+            </div>
+        </div>
+        <button onclick="startAutoRefresh()" id="autoRefreshBtn">开启自动刷新</button>
+        <button onclick="stopAutoRefresh()" id="stopRefreshBtn" style="display: none;">停止自动刷新</button>
+    </div>
+
+    <div class="container">
+        <h2>调用日志</h2>
+        <button onclick="clearLog()">清空日志</button>
+        <div id="logContainer" class="log"></div>
+    </div>
+
+    <script>
+        let autoRefreshInterval = null;
+        let logEntries = [];
+
+        function addLog(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const logEntry = `[${timestamp}] ${message}`;
+            logEntries.push({ message: logEntry, type });
+            
+            // 限制日志条数
+            if (logEntries.length > 100) {
+                logEntries.shift();
+            }
+            
+            updateLogDisplay();
+        }
+
+        function updateLogDisplay() {
+            const logContainer = document.getElementById('logContainer');
+            logContainer.innerHTML = logEntries.map(entry => 
+                `<div class="log-entry log-${entry.type}">${entry.message}</div>`
+            ).join('');
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        function clearLog() {
+            logEntries = [];
+            updateLogDisplay();
+        }
+
+        function showResponse(elementId, data, isSuccess) {
+            const element = document.getElementById(elementId);
+            element.style.display = 'block';
+            element.className = `response ${isSuccess ? 'success-response' : 'error-response'}`;
+            element.textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function makeCall() {
+            const name = document.getElementById('nameInput').value || 'World';
+            addLog(`发起 RPC 调用: sayHello("${name}")`);
+            
+            try {
+                const response = await fetch(`/demo/circuit-breaker/call?name=${encodeURIComponent(name)}`);
+                const data = await response.json();
+                
+                showResponse('singleCallResponse', data, data.success);
+                addLog(`RPC 调用${data.success ? '成功' : '失败'}: ${data.message}`, data.success ? 'success' : 'error');
+                
+                // 更新统计
+                setTimeout(getStats, 100);
+            } catch (error) {
+                addLog(`RPC 调用异常: ${error.message}`, 'error');
+                showResponse('singleCallResponse', { error: error.message }, false);
+            }
+        }
+
+        async function batchCall() {
+            const count = parseInt(document.getElementById('batchCount').value) || 10;
+            const interval = parseInt(document.getElementById('batchInterval').value) || 100;
+            
+            addLog(`开始批量调用测试: ${count} 次调用，间隔 ${interval}ms`);
+            
+            try {
+                const response = await fetch(`/demo/circuit-breaker/batch-call?count=${count}&intervalMs=${interval}`);
+                const data = await response.json();
+                
+                showResponse('batchCallResponse', data, data.success);
+                addLog(`批量调用完成: 成功 ${data.data?.successCount || 0}，失败 ${data.data?.failureCount || 0}，拒绝 ${data.data?.rejectedCount || 0}`, 'success');
+                
+                // 更新统计
+                setTimeout(getStats, 100);
+            } catch (error) {
+                addLog(`批量调用异常: ${error.message}`, 'error');
+                showResponse('batchCallResponse', { error: error.message }, false);
+            }
+        }
+
+        async function getStats() {
+            try {
+                const response = await fetch('/demo/circuit-breaker/stats');
+                const data = await response.json();
+                
+                if (data.success) {
+                    document.getElementById('totalCalls').textContent = data.data.totalCalls || 0;
+                    document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+                }
+            } catch (error) {
+                addLog(`获取统计失败: ${error.message}`, 'error');
+            }
+        }
+
+        async function resetCounter() {
+            try {
+                const response = await fetch('/demo/circuit-breaker/reset-counter');
+                const data = await response.json();
+                
+                showResponse('singleCallResponse', data, data.success);
+                addLog('调用计数器已重置', 'success');
+                
+                setTimeout(getStats, 100);
+            } catch (error) {
+                addLog(`重置计数器失败: ${error.message}`, 'error');
+            }
+        }
+
+        async function getCircuitBreakerStatus() {
+            try {
+                const response = await fetch('/rpc/circuit-breakers');
+                const data = await response.json();
+                
+                showResponse('circuitBreakerResponse', data, data.success);
+                
+                if (data.success && data.data.circuitBreakers.length > 0) {
+                    const cb = data.data.circuitBreakers[0];
+                    document.getElementById('circuitState').textContent = cb.state || 'UNKNOWN';
+                    
+                    if (cb.metrics) {
+                        const successRate = cb.metrics.numberOfCalls > 0 ? 
+                            ((cb.metrics.numberOfSuccessfulCalls / cb.metrics.numberOfCalls) * 100).toFixed(1) : 0;
+                        document.getElementById('successRate').textContent = successRate + '%';
+                    }
+                }
+                
+                addLog('已获取熔断器状态', 'success');
+            } catch (error) {
+                addLog(`获取熔断器状态失败: ${error.message}`, 'error');
+            }
+        }
+
+        async function resetCircuitBreaker() {
+            try {
+                const response = await fetch('/rpc/circuit-breakers/reset', { method: 'POST' });
+                const data = await response.json();
+                
+                showResponse('circuitBreakerResponse', data, data.success);
+                addLog('熔断器已重置', 'success');
+                
+                setTimeout(getCircuitBreakerStatus, 100);
+            } catch (error) {
+                addLog(`重置熔断器失败: ${error.message}`, 'error');
+            }
+        }
+
+        async function openCircuitBreaker() {
+            await transitionCircuitBreaker('OPEN');
+        }
+
+        async function closeCircuitBreaker() {
+            await transitionCircuitBreaker('CLOSED');
+        }
+
+        async function transitionCircuitBreaker(state) {
+            try {
+                // 假设服务名称（需要根据实际情况调整）
+                const serviceName = 'com.leixiaoshuai.easyrpc.example.provider.api.HelloService';
+                const response = await fetch(`/rpc/circuit-breakers/${encodeURIComponent(serviceName)}/transition`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ state: state })
+                });
+                const data = await response.json();
+                
+                showResponse('circuitBreakerResponse', data, data.success);
+                addLog(`熔断器状态已转换为: ${state}`, data.success ? 'success' : 'error');
+                
+                setTimeout(getCircuitBreakerStatus, 100);
+            } catch (error) {
+                addLog(`转换熔断器状态失败: ${error.message}`, 'error');
+            }
+        }
+
+        function startAutoRefresh() {
+            if (autoRefreshInterval) return;
+            
+            autoRefreshInterval = setInterval(() => {
+                getStats();
+                getCircuitBreakerStatus();
+            }, 2000);
+            
+            document.getElementById('autoRefreshBtn').style.display = 'none';
+            document.getElementById('stopRefreshBtn').style.display = 'inline-block';
+            
+            addLog('已开启自动刷新', 'success');
+        }
+
+        function stopAutoRefresh() {
+            if (autoRefreshInterval) {
+                clearInterval(autoRefreshInterval);
+                autoRefreshInterval = null;
+            }
+            
+            document.getElementById('autoRefreshBtn').style.display = 'inline-block';
+            document.getElementById('stopRefreshBtn').style.display = 'none';
+            
+            addLog('已停止自动刷新', 'success');
+        }
+
+        // 页面加载完成后初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            addLog('熔断器演示页面已加载', 'success');
+            getStats();
+            getCircuitBreakerStatus();
+        });
+    </script>
+</body>
+</html>
